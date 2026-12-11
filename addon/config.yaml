@@ -1,6 +1,6 @@
 name: "Govee to MQTT (Revived) (Fork)"
 image: ghcr.io/locoxella/govee2mqtt-revived
-version: "2026.12.11.2234"
+version: "2026.12.11.2318"
 slug: govee2mqtt_revived
 description: Control Govee Devices
 url: https://github.com/Locoxella/govee2mqtt-revived
