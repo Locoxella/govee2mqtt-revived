@@ -226,6 +226,7 @@ jobs:
         uses: home-assistant/builder/actions/publish-multi-arch-manifest@2026.06.0
         with:
           architectures: '["amd64", "aarch64"]'
+          registry-prefix: ghcr.io/locoxella
           image-name: govee2mqtt-revived
           image-tags: ${{ inputs.tag || github.ref_name }}
           container-registry-password: ${{ secrets.GITHUB_TOKEN }}
