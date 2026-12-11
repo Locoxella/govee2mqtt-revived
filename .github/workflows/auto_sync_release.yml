@@ -1,0 +1,126 @@
+name: Sync Upstream & Release Custom Fork
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/h6054-video-mode
+    paths-ignore:
+      - 'README.md'
+      - 'docs/**'
+
+permissions:
+  contents: write
+  packages: write
+  id-token: write
+
+jobs:
+  sync-and-release:
+    if: ${{ !startsWith(github.event.head_commit.message, 'chore(release):') }}
+    runs-on: ubuntu-24.04
+    outputs:
+      should_release: ${{ steps.release.outputs.should_release }}
+      release_tag: ${{ steps.release.outputs.release_tag }}
+    steps:
+      - name: Checkout Fork Repository
+        uses: actions/checkout@v6
+        with:
+          ref: feature/h6054-video-mode
+          fetch-depth: 0
+
+      - name: Sync Upstream & Release Tag
+        id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream https://github.com/fleshinachair/govee2mqtt-revived.git 2>/dev/null || true
+          git fetch upstream main --tags
+          git fetch origin main --tags
+
+          UPSTREAM_SHA=$(git rev-parse upstream/main)
+          ORIGIN_MAIN_SHA=$(git rev-parse origin/main 2>/dev/null || echo "")
+
+          if [ "$UPSTREAM_SHA" != "$ORIGIN_MAIN_SHA" ]; then
+            echo "Syncing origin/main with upstream/main ($UPSTREAM_SHA)..."
+            git push origin upstream/main:refs/heads/main
+          fi
+
+          UPSTREAM_SYNCED=false
+          if ! git merge-base --is-ancestor upstream/main HEAD; then
+            echo "Rebasing feature/h6054-video-mode onto upstream/main..."
+            git rebase upstream/main
+            UPSTREAM_SYNCED=true
+          fi
+
+          LATEST_TAG=$(git describe --tags --abbrev=0 --match "20*" 2>/dev/null || true)
+          if [ -z "$LATEST_TAG" ]; then
+            COMMITS_AHEAD=1
+          else
+            COMMITS_AHEAD=$(git rev-list "refs/tags/${LATEST_TAG}..HEAD" --count)
+          fi
+
+          if [ "$UPSTREAM_SYNCED" = "true" ] || [ "$COMMITS_AHEAD" -gt 0 ]; then
+            NEW_TAG=$(TZ=UTC0 date +%Y.%m.%d.%H%M)
+            if git rev-parse "refs/tags/${NEW_TAG}" >/dev/null 2>&1; then
+              sleep 61
+              NEW_TAG=$(TZ=UTC0 date +%Y.%m.%d.%H%M)
+            fi
+
+            sed -i "s/version:.*/version: \"$NEW_TAG\"/" addon/config.yaml
+            git add addon/config.yaml
+            if ! git diff --cached --quiet; then
+              git commit -m "chore(release): bump version to ${NEW_TAG} [skip ci]"
+            fi
+
+            git tag -f "$NEW_TAG"
+            git push origin feature/h6054-video-mode --force-with-lease
+            git push origin "refs/tags/${NEW_TAG}" --force
+
+            gh release create "$NEW_TAG" \
+              -R "${{ github.repository }}" \
+              --target feature/h6054-video-mode \
+              --title "$NEW_TAG" \
+              --notes "Synchronized with upstream main (${UPSTREAM_SHA:0:7}) + H6054 Video Mode support."
+
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "release_tag=$NEW_TAG" >> "$GITHUB_OUTPUT"
+            SHOULD_RELEASE=true
+          else
+            echo "No new upstream or feature commits since ${LATEST_TAG}. Skipping release."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            echo "release_tag=$LATEST_TAG" >> "$GITHUB_OUTPUT"
+            SHOULD_RELEASE=false
+            NEW_TAG="$LATEST_TAG"
+          fi
+
+          HEAD_SHA=$(git rev-parse --short HEAD)
+          SUMMARY_MD=$(cat <<EOF
+          ### Govee2MQTT Fork Sync & Release Report
+          | Metric | Value |
+          | :--- | :--- |
+          | **Upstream Main** | \`${UPSTREAM_SHA:0:7}\` |
+          | **Upstream Synced** | \`${UPSTREAM_SYNCED}\` |
+          | **Target Tag** | \`${NEW_TAG}\` |
+          | **Should Release** | \`${SHOULD_RELEASE}\` |
+          | **Commit SHA** | \`${HEAD_SHA}\` |
+          EOF
+          )
+          echo "$SUMMARY_MD" >> "$GITHUB_STEP_SUMMARY"
+          echo "$SUMMARY_MD"
+          echo "::notice title=Govee2MQTT Fork Sync (${NEW_TAG})::UpstreamSynced=${UPSTREAM_SYNCED}, Released=${SHOULD_RELEASE}, SHA=${HEAD_SHA}"
+
+  build-and-publish:
+    needs: sync-and-release
+    if: ${{ needs.sync-and-release.outputs.should_release == 'true' }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/build.yml
+    with:
+      tag: ${{ needs.sync-and-release.outputs.release_tag }}

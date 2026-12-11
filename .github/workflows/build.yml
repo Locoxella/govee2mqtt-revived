@@ -1,6 +1,12 @@
 name: Container Build
 
 on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag to build and publish
+        required: false
+        type: string
   pull_request:
     branches:
       - main
@@ -28,7 +34,7 @@ on:
 # Add-on image: the same name tagged <release> only, assembled from
 # <arch>-govee2mqtt-revived. Keep the two tag sets distinct.
 env:
-  IMAGE: ghcr.io/fleshinachair/govee2mqtt-revived
+  IMAGE: ghcr.io/locoxella/govee2mqtt-revived
 
 jobs:
   test:
@@ -51,6 +57,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || github.ref }}
           persist-credentials: false
       - name: Docker meta
         if: ${{ github.event_name != 'pull_request' }}
@@ -141,7 +148,7 @@ jobs:
           tags: |
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
             type=raw,value=main,enable=${{ github.ref == 'refs/heads/main' }}
-            type=raw,value=standalone-${{ github.ref_name }},enable=${{ github.ref_type == 'tag' }}
+            type=raw,value=standalone-${{ inputs.tag || github.ref_name }},enable=${{ inputs.tag != '' || github.ref_type == 'tag' }}
       - name: Login to GHCR
         uses: docker/login-action@v4
         with:
@@ -159,7 +166,7 @@ jobs:
           docker buildx imagetools inspect ${{ env.IMAGE }}:${{ steps.meta.outputs.version }}
 
   addon:
-    if: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
+    if: ${{ inputs.tag != '' || (github.event_name == 'push' && github.ref_type == 'tag') }}
     needs: merge
     runs-on: ${{ matrix.os }}
     strategy:
@@ -177,17 +184,18 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || github.ref }}
           persist-credentials: false
       - name: Build and publish the add-on image
         uses: home-assistant/builder/actions/build-image@2026.06.0
         with:
           arch: ${{ matrix.arch }}
           context: addon
-          image: ghcr.io/fleshinachair/${{ matrix.arch }}-govee2mqtt-revived
+          image: ghcr.io/locoxella/${{ matrix.arch }}-govee2mqtt-revived
           image-tags: |
-            ${{ github.ref_name }}
+            ${{ inputs.tag || github.ref_name }}
             latest
-          version: ${{ github.ref_name }}
+          version: ${{ inputs.tag || github.ref_name }}
           push: "true"
           cosign: "true"
           cosign-base-verify: ghcr.io/home-assistant/${{ matrix.arch }}-base-debian:bookworm
@@ -195,18 +203,18 @@ jobs:
           container-registry-password: ${{ secrets.GITHUB_TOKEN }}
           build-args: |
             BUILD_FROM=ghcr.io/home-assistant/${{ matrix.arch }}-base-debian:bookworm
-            GOVEE_IMAGE=ghcr.io/fleshinachair/govee2mqtt-revived:standalone-${{ github.ref_name }}
+            GOVEE_IMAGE=ghcr.io/locoxella/govee2mqtt-revived:standalone-${{ inputs.tag || github.ref_name }}
           labels: |
             io.hass.type=addon
-            io.hass.name=Govee to MQTT (Revived)
+            io.hass.name=Govee to MQTT (Revived) (Fork)
             io.hass.description=Control Govee devices from Home Assistant via MQTT
-            io.hass.url=https://github.com/fleshinachair/govee2mqtt-revived
-            org.opencontainers.image.title=Govee to MQTT (Revived)
+            io.hass.url=https://github.com/Locoxella/govee2mqtt-revived
+            org.opencontainers.image.title=Govee to MQTT (Revived) (Fork)
             org.opencontainers.image.licenses=MIT
 
   # One name for both architectures, which is what addon/config.yaml points at
   addon-manifest:
-    if: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
+    if: ${{ inputs.tag != '' || (github.event_name == 'push' && github.ref_type == 'tag') }}
     needs: addon
     runs-on: ubuntu-latest
     permissions:
@@ -219,7 +227,7 @@ jobs:
         with:
           architectures: '["amd64", "aarch64"]'
           image-name: govee2mqtt-revived
-          image-tags: ${{ github.ref_name }}
+          image-tags: ${{ inputs.tag || github.ref_name }}
           container-registry-password: ${{ secrets.GITHUB_TOKEN }}
 
   # Check that the add-on still builds, against the published standalone image
@@ -241,6 +249,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || github.ref }}
           persist-credentials: false
       - name: Login to GHCR
         uses: docker/login-action@v4
@@ -253,7 +262,7 @@ jobs:
         with:
           arch: ${{ matrix.arch }}
           context: addon
-          image: ghcr.io/fleshinachair/${{ matrix.arch }}-govee2mqtt-revived
+          image: ghcr.io/locoxella/${{ matrix.arch }}-govee2mqtt-revived
           image-tags: test
           version: test
           push: "false"
